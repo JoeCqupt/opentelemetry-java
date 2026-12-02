@@ -20,6 +20,7 @@ import io.opentelemetry.sdk.autoconfigure.internal.SpiHelper;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigProperties;
 import io.opentelemetry.sdk.autoconfigure.spi.ConfigurationException;
 import io.opentelemetry.sdk.autoconfigure.spi.internal.DefaultConfigProperties;
+import io.opentelemetry.sdk.metrics.export.CollectionRegistration;
 import io.opentelemetry.sdk.metrics.export.MetricExporter;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
@@ -29,6 +30,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.function.BiFunction;
 import java.util.stream.Stream;
 import org.assertj.core.api.InstanceOfAssertFactories;
@@ -115,25 +117,47 @@ class MetricExporterConfigurationTest {
 
     assertThat(reader).isInstanceOf(PeriodicMetricReader.class);
     assertThat(reader).extracting("intervalNanos").isEqualTo(Duration.ofMinutes(1).toNanos());
+    assertThat(reader)
+        .extracting("exporterTimeoutNanos")
+        .isEqualTo(Duration.ofMinutes(1).toNanos());
     assertThat(reader).extracting("maxExportBatchSize").isEqualTo(0);
   }
 
-  @Test
-  void configureReader_periodicMetricReader_configured() {
+  @ParameterizedTest
+  @MethodSource("periodicMetricReaderTimeouts")
+  void configureReader_periodicMetricReader_configured(
+      Map<String, String> timeoutConfig, long expectedTimeoutNanos) {
     List<Closeable> closeables = new ArrayList<>();
     ConfigProperties config =
         DefaultConfigProperties.createFromMap(
-            ImmutableMap.of(
-                "otel.metric.export.interval", "10s", "otel.metric.export.max.batch.size", "200"));
+            ImmutableMap.<String, String>builder()
+                .put("otel.metric.export.interval", "10s")
+                .put("otel.metric.export.max.batch.size", "200")
+                .putAll(timeoutConfig)
+                .buildOrThrow());
 
     MetricReader reader =
         MetricExporterConfiguration.configureReader(
             "otlp", config, spiHelper, (a, b) -> a, (a, b) -> a, closeables);
     cleanup.addCloseables(closeables);
+    reader.register(CollectionRegistration.noop());
 
     assertThat(reader).isInstanceOf(PeriodicMetricReader.class);
     assertThat(reader).extracting("intervalNanos").isEqualTo(Duration.ofSeconds(10).toNanos());
+    assertThat(reader).extracting("exporterTimeoutNanos").isEqualTo(expectedTimeoutNanos);
     assertThat(reader).extracting("maxExportBatchSize").isEqualTo(200);
+  }
+
+  private static Stream<Arguments> periodicMetricReaderTimeouts() {
+    return Stream.of(
+        Arguments.argumentSet(
+            "explicit timeout",
+            ImmutableMap.of("otel.metric.export.timeout", "1000"),
+            Duration.ofSeconds(1).toNanos()),
+        Arguments.argumentSet(
+            "zero timeout", ImmutableMap.of("otel.metric.export.timeout", "0"), Long.MAX_VALUE),
+        Arguments.argumentSet(
+            "omitted timeout", ImmutableMap.of(), Duration.ofSeconds(10).toNanos()));
   }
 
   @Test

@@ -34,10 +34,13 @@ import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.Perio
 import io.opentelemetry.sdk.autoconfigure.declarativeconfig.model.internal.PullMetricExporterModelAccessor;
 import io.opentelemetry.sdk.common.internal.IncludeExcludePredicate;
 import io.opentelemetry.sdk.metrics.InstrumentType;
+import io.opentelemetry.sdk.metrics.export.CollectionRegistration;
 import io.opentelemetry.sdk.metrics.export.MetricReader;
 import io.opentelemetry.sdk.metrics.export.PeriodicMetricReader;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -62,6 +65,41 @@ class MetricReaderFactoryTest {
   void setup() {
     context.setBuilder(new DeclarativeConfigurationBuilder());
     clearInvocations(context);
+  }
+
+  @ParameterizedTest
+  @MethodSource("periodicMetricReaderTimeouts")
+  void create_periodicMetricReaderTimeout(String timeoutConfig, long expectedTimeoutNanos) {
+    String yaml =
+        "file_format: \"1.2\"\n"
+            + "meter_provider:\n"
+            + "  readers:\n"
+            + "    - periodic:\n"
+            + "        interval: 10000\n"
+            + "        exporter:\n"
+            + "          otlp_http: {}\n"
+            + timeoutConfig;
+    MetricReaderModel readerModel =
+        DeclarativeConfiguration.parse(
+                new ByteArrayInputStream(yaml.getBytes(StandardCharsets.UTF_8)))
+            .getMeterProvider()
+            .getReaders()
+            .get(0);
+
+    MetricReader reader =
+        MetricReaderFactory.getInstance().create(readerModel, context).getMetricReader();
+    cleanup.addCloseable(reader);
+    reader.register(CollectionRegistration.noop());
+
+    assertThat(reader).extracting("exporterTimeoutNanos").isEqualTo(expectedTimeoutNanos);
+  }
+
+  private static Stream<Arguments> periodicMetricReaderTimeouts() {
+    return Stream.of(
+        Arguments.argumentSet(
+            "explicit timeout", "        timeout: 1000\n", Duration.ofSeconds(1).toNanos()),
+        Arguments.argumentSet("zero timeout", "        timeout: 0\n", Long.MAX_VALUE),
+        Arguments.argumentSet("omitted timeout", "", Duration.ofSeconds(10).toNanos()));
   }
 
   @ParameterizedTest
