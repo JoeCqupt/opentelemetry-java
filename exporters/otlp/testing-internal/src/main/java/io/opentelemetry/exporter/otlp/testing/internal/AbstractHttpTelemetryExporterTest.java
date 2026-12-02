@@ -737,6 +737,22 @@ public abstract class AbstractHttpTelemetryExporterTest<T, U extends Message> {
   }
 
   @Test
+  void retryableError_requestTimeout() {
+    // A positive Retry-After suppresses OkHttp's built-in 408 retry.
+    addHttpResponse(408, "1");
+
+    CompletableResultCode result =
+        exporter
+            .export(Collections.singletonList(generateFakeTelemetry()))
+            .join(10, TimeUnit.SECONDS);
+
+    assertThat(result.isSuccess())
+        .as("export succeeds after retrying HTTP 408 (requests received: %s)", attempts.get())
+        .isTrue();
+    assertThat(attempts).hasValue(2);
+  }
+
+  @Test
   @SuppressLogger(HttpExporter.class)
   void retryableError_tooManyAttempts() {
     addHttpResponse(502);
